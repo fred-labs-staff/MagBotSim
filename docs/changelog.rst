@@ -1,6 +1,16 @@
 Changelog
 =========
 
+Pre-Release v1.4.0a5 (2026-11-30)
+---------------------------------
+
+General
+^^^^^^^
+1. Added recording of runs (off by default): ``Recorder`` records any environment, without a change to it, into one
+   compressed ``.npz`` file with the MuJoCo model, the integration state of every control cycle, the commands as requested
+   and applied (actions, mover poses and wrenches, MagBot setposes and their inverse kinematics), and events (resets, ends
+   of episodes, collisions). ``Recording`` reads it back and restores any snapshot. See :ref:`recording`.
+
 Pre-Release v1.4.0a4 (2026-11-27)
 ---------------------------------
 
