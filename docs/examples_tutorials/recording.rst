@@ -318,7 +318,9 @@ Events
        begins, so its time is that of the previous episode's last state; its snapshot is the new episode's first.
        ``seed``
    * - ``episode_end``
-     - ``step()`` of a single-agent environment returns ``terminated`` or ``truncated``. ``terminated``, ``truncated``
+     - ``step()`` of a single-agent environment returns ``terminated`` or ``truncated``. ``terminated``, ``truncated``.
+       A truncation by a Gymnasium wrapper, e.g. the ``TimeLimit`` of ``gym.make()``, happens outside the environment and
+       is not recorded; the episode's end is then the following ``reset``
    * - ``mover_collision``
      - ``check_mover_collision()`` detects a collision in the current state (no ``mover_qpos`` given); ``movers``: the
        names of the movers checked
