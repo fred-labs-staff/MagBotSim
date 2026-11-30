@@ -474,3 +474,249 @@ def records_collision(kind: str):
         return wrapper
 
     return decorator
+
+
+class Recording:
+    """Read a recording written by :class:`Recorder` (see :ref:`recording` for the format). Only MagBotSim and its dependencies
+    are needed; the environment is not built.
+
+    The snapshots of all parts are numbered from 0 over the whole recording. ``snapshot(i)`` restores snapshot ``i`` into a
+    ``MjData`` and calls ``mj_forward()``, so that every derived quantity (poses, contacts and their forces, sensor values,
+    actuator forces) is that of the run. The time, episode, mover poses and velocities, and commands come directly, without
+    restoring anything.
+
+    :param path: the recording file
+    :param allow_incomplete: whether to read a recording that was not closed, defaults to False, i.e. such a recording raises
+        a ``RecordingIncompleteError``. If True, the parts written before the run ended are read.
+    :param model_source: ``'mjb'`` (default) to build each model exactly from MuJoCo's binary model, which requires the MuJoCo
+        version that recorded it, or ``'xml'`` to build it from the saved MJCF, which other MuJoCo versions read but which does
+        not rebuild the model bit for bit
+    """
+
+    def __init__(self, path: str | os.PathLike, allow_incomplete: bool = False, model_source: str = 'mjb') -> None:
+        if model_source not in ('mjb', 'xml'):
+            raise ValueError("model_source must be 'mjb' or 'xml'")
+        self.path = Path(path)
+        self.model_source = model_source
+        try:
+            self._npz = np.load(self.path, allow_pickle=False)
+        except (zipfile.BadZipFile, OSError, ValueError) as e:
+            raise RecordingError(f'{self.path} cannot be read as a recording; it may be truncated: {e}') from e
+        files = set(self._npz.files)
+        if 'format' not in files or str(self._npz['format']) != FORMAT_NAME:
+            raise RecordingError(f'{self.path} is not a MagBotSim recording')
+        self.format_version = int(self._npz['format_version'])
+        if self.format_version > FORMAT_VERSION:
+            raise RecordingError(
+                f'{self.path} has format version {self.format_version}; this MagBotSim reads versions up to {FORMAT_VERSION}'
+            )
+        self.complete = 'end' in files
+        if not self.complete and not allow_incomplete:
+            raise RecordingIncompleteError(
+                f'{self.path} was not closed: the run ended before the recording did. Pass allow_incomplete=True to read its parts.'
+            )
+
+        #: the MagBotSim and MuJoCo versions that wrote the recording
+        self.magbotsim_version = str(self._npz['magbotsim_version'])
+        self.mujoco_version = str(self._npz['mujoco_version'])
+        #: the environment's class, ``module:QualifiedName``, and the arguments it was constructed with
+        self.env_class = str(self._npz['env_class'])
+        self.env_params = json.loads(str(self._npz['env_params']))
+        self.every_n_cycles = int(self._npz['every_n_cycles'])
+        self.state_spec = int(self._npz['state_spec'])
+
+        self._parts = sorted({name[: len('part_000000')] for name in files if name.startswith('part_')})
+        self.num_models = len({name[: len('model_000000')] for name in files if name.startswith('model_')})
+        if self.complete:
+            end = json.loads(str(self._npz['end']))
+            if end['num_parts'] != len(self._parts) or end['num_models'] != self.num_models:
+                raise RecordingError(f'{self.path} does not hold the parts and models its end names')
+
+        part_model = [int(self._npz[f'{p}_model']) for p in self._parts]
+        part_sizes = [len(self._npz[f'{p}_time']) for p in self._parts]
+        self._part_start = np.concatenate(([0], np.cumsum(part_sizes))).astype(np.int64)
+        #: the model index of each snapshot
+        self.model_index = np.repeat(np.array(part_model, dtype=np.int64), part_sizes)
+        #: the simulation time [s], the control cycle, and the episode of each snapshot
+        self.time = self._concat('time', np.float64)
+        self.cycle = self._concat('cycle', np.int64)
+        self.episode = self._concat('episode', np.int64)
+        if self.complete and end['num_snapshots'] != len(self.time):
+            raise RecordingError(f'{self.path} holds {len(self.time)} snapshots, but its end names {end["num_snapshots"]}')
+
+        #: the events: their simulation time [s], kind, the index of the first snapshot after them, and their details
+        self.event_time = self._concat('event_time', np.float64)
+        self.event_kind = self._concat('event_kind', np.str_)
+        self.event_snapshot = self._concat('event_snapshot', np.int64)
+        self.event_info = [json.loads(s) for s in self._concat('event_info', np.str_)]
+
+        self.command_names = sorted({name.split('_cmd_', 1)[1] for name in files if name.startswith('part_') and '_cmd_' in name})
+        self._models: dict[int, mujoco.MjModel] = {}
+        self._commands: dict[str, np.ndarray] = {}
+
+    def __len__(self) -> int:
+        """Return the number of snapshots."""
+        return len(self.time)
+
+    def __repr__(self) -> str:
+        """Name the file, the environment, and the numbers of snapshots and episodes."""
+        episodes = len(np.unique(self.episode))
+        return f'Recording({str(self.path)!r}, {self.env_class}, {len(self)} snapshots, {episodes} episodes)'
+
+    def _concat(self, name: str, dtype: Any) -> np.ndarray:
+        arrays = [self._npz[f'{p}_{name}'] for p in self._parts]
+        return np.concatenate(arrays).astype(dtype) if arrays else np.zeros((0,), dtype=dtype)
+
+    def _part_of(self, index: int) -> tuple[str, int]:
+        if not -len(self) <= index < len(self):
+            raise IndexError(f'snapshot {index} is out of range; the recording has {len(self)}')
+        index %= len(self)
+        p = int(np.searchsorted(self._part_start, index, side='right')) - 1
+        return self._parts[p], index - int(self._part_start[p])
+
+    ###################################################
+    # Models and snapshots                            #
+    ###################################################
+
+    def model(self, k: int = 0) -> mujoco.MjModel:
+        """Build model ``k`` of the recording (built once, then cached).
+
+        :param k: the model index, defaults to 0
+        :return: the MuJoCo model
+        """
+        if k not in self._models:
+            prefix = f'model_{k:06d}'
+            if self.model_source == 'mjb':
+                if self.mujoco_version != mujoco.__version__:
+                    raise RecordingError(
+                        f'{self.path} was recorded with MuJoCo {self.mujoco_version}, whose binary model MuJoCo {mujoco.__version__} '
+                        "cannot read; use model_source='xml' to rebuild it from MJCF, which is not bit for bit"
+                    )
+                self._models[k] = self._model_from_mjb(self._npz[f'{prefix}_mjb'].tobytes())
+            else:
+                xml = str(self._npz[f'{prefix}_xml'])
+                if not xml:
+                    raise RecordingError(f'model {k} has no MJCF: {self._npz[f"{prefix}_xml_error"]}')
+                self._models[k] = mujoco.MjModel.from_xml_string(xml)
+        return self._models[k]
+
+    @staticmethod
+    def _model_from_mjb(content: bytes) -> mujoco.MjModel:
+        with tempfile.TemporaryDirectory() as tmp:
+            mjb_path = os.path.join(tmp, 'model.mjb')
+            with open(mjb_path, 'wb') as fh:
+                fh.write(content)
+            return mujoco.MjModel.from_binary_path(mjb_path)
+
+    def state(self, index: int) -> np.ndarray:
+        """Return the recorded MuJoCo integration state of a snapshot (``mjSTATE_INTEGRATION``).
+
+        :param index: the snapshot index
+        :return: the state, a numpy array of shape (state_size,)
+        """
+        part, row = self._part_of(index)
+        return self._npz[f'{part}_state'][row]
+
+    def snapshot(self, index: int, data: mujoco.MjData | None = None) -> mujoco.MjData:
+        """Restore a snapshot: ``mj_setState()`` with the recorded state, then ``mj_forward()``.
+
+        :param index: the snapshot index
+        :param data: an ``MjData`` of the snapshot's model to restore into, defaults to None, i.e. a new one
+        :return: the restored ``MjData``; its model is ``recording.model(recording.model_index[index])``
+        """
+        model = self.model(int(self.model_index[index]))
+        if data is None:
+            data = mujoco.MjData(model)
+        mujoco.mj_setState(model, data, self.state(index), self.state_spec)
+        mujoco.mj_forward(model, data)
+        return data
+
+    def index_at(self, time: float, episode: int | None = None) -> int:
+        """Return the index of the last snapshot at or before a simulation time.
+
+        :param time: the simulation time [s]
+        :param episode: the episode, required if the recording has more than one (the time restarts with each)
+        :return: the snapshot index
+        """
+        indices = np.arange(len(self))
+        if episode is None:
+            if len(np.unique(self.episode)) > 1:
+                raise ValueError('the recording has several episodes; name the episode')
+        else:
+            indices = indices[self.episode == episode]
+        if len(indices) == 0 or self.time[indices[0]] > time:
+            raise ValueError(f'no snapshot at or before t={time}')
+        return int(indices[np.searchsorted(self.time[indices], time, side='right') - 1])
+
+    def snapshot_at(self, time: float, episode: int | None = None, data: mujoco.MjData | None = None) -> mujoco.MjData:
+        """Restore the last snapshot at or before a simulation time (see ``index_at()`` and ``snapshot()``)."""
+        return self.snapshot(self.index_at(time, episode), data=data)
+
+    ###################################################
+    # Arrays without restoring                        #
+    ###################################################
+
+    def states(self) -> np.ndarray:
+        """Return all recorded states, if all snapshots share one state size.
+
+        :return: a numpy array of shape (num_snapshots, state_size)
+        """
+        sizes = {int(self._npz[f'model_{k:06d}_state_size']) for k in np.unique(self.model_index)}
+        if len(sizes) > 1:
+            raise RecordingError('the recording holds models with different state sizes; read state(i) per snapshot')
+        return self._concat_rows('state')
+
+    def _concat_rows(self, name: str) -> np.ndarray:
+        arrays = [self._npz[f'{p}_{name}'] for p in self._parts]
+        arrays = [a for a in arrays if len(a)]
+        return np.concatenate(arrays) if arrays else np.zeros((0, 0))
+
+    def _mover_columns(self, adr_name: str, width: int, offset_of: Any) -> np.ndarray:
+        out = []
+        for p in self._parts:
+            states = self._npz[f'{p}_state']
+            k = int(self._npz[f'{p}_model'])
+            adr = self._npz[f'model_{k:06d}_mover_{adr_name}']
+            cols = offset_of(k) + adr[:, None] + np.arange(width)[None, :]
+            out.append(states[:, cols])
+        return np.concatenate(out) if out else np.zeros((0, 0, width))
+
+    def mover_qpos(self) -> np.ndarray:
+        """Return the movers' poses of every snapshot.
+
+        :return: a numpy array of shape (num_snapshots, num_movers, 7): x, y, z [m] and quaternion w, x, y, z
+        """
+        # the state starts with the time (1 value), then qpos (nq values), then qvel (nv values)
+        return self._mover_columns('qposadr', 7, lambda k: 1)
+
+    def mover_qvel(self) -> np.ndarray:
+        """Return the movers' velocities of every snapshot.
+
+        :return: a numpy array of shape (num_snapshots, num_movers, 6): linear [m/s] and angular [rad/s] velocity
+        """
+        return self._mover_columns('dofadr', 6, lambda k: 1 + int(self._npz[f'model_{k:06d}_nq']))
+
+    def mover_names(self, k: int = 0) -> list[str]:
+        """Return the names of the mover bodies of model ``k``, in the order of the mover arrays."""
+        return [str(n) for n in self._npz[f'model_{k:06d}_mover_names']]
+
+    def command(self, name: str) -> np.ndarray:
+        """Return a command array over all snapshots, NaN where it was not given.
+
+        :param name: the name of the command, one of ``command_names``
+        :return: a numpy array of shape (num_snapshots, ...)
+        """
+        if name not in self.command_names:
+            raise KeyError(f'the recording has no command {name!r}; it has {self.command_names}')
+        if name not in self._commands:
+            shapes = {self._npz[f'{p}_cmd_{name}'].shape[1:] for p in self._parts if f'{p}_cmd_{name}' in self._npz.files}
+            if len(shapes) > 1:
+                raise RecordingError(f'command {name!r} changes its shape within the recording: {sorted(shapes)}')
+            shape = shapes.pop()
+            out = []
+            for p in self._parts:
+                n = len(self._npz[f'{p}_time'])
+                key = f'{p}_cmd_{name}'
+                out.append(self._npz[key] if key in self._npz.files else np.full((n, *shape), np.nan))
+            self._commands[name] = np.concatenate(out)
+        return self._commands[name]

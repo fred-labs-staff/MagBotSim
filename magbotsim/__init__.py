@@ -9,7 +9,7 @@ from magbotsim.rl_envs.basic_multi_agent_env import BasicMagBotMultiAgentEnv
 from magbotsim.rl_envs.basic_single_agent_env import BasicMagBotSingleAgentEnv
 from magbotsim.utils.benchmark_utils import BENCHMARK_PLANNING_LAYOUTS
 from magbotsim.utils.impedance_control import MoverImpedanceController
-from magbotsim.utils.recording import Recorder
+from magbotsim.utils.recording import Recorder, Recording
 from magbotsim.utils.rendering import Matplotlib2DViewer, MujocoViewerCollection
 
 __all__ = [
@@ -22,6 +22,7 @@ __all__ = [
     'MoverImpedanceController',
     'MujocoViewerCollection',
     'Recorder',
+    'Recording',
     'SixDPlatformMagBotsAPM4330',
 ]
 
