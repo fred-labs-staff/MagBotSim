@@ -103,7 +103,8 @@ class Recorder:
     :param env: the environment to record (a Gymnasium wrapper is unwrapped)
     :param path: the file to write, defaults to None, i.e. ``<EnvClass>_<UTC time>.npz`` in the current directory. The path
         used is ``recorder.path``.
-    :param every_n_cycles: record every n-th control cycle, defaults to 1 (every cycle)
+    :param every_n_cycles: record every n-th cycle, defaults to 1 (every cycle). Each evaluation of the environment's ``data``
+        counts as a cycle: each control cycle and each ``mj_forward()`` the environment calls, e.g. at a reset.
     :param part_size: the number of snapshots held in memory before they are written as one part of the file, defaults to
         1000. It bounds the memory a long run needs.
     """
@@ -537,7 +538,7 @@ class Recording:
         self._part_start = np.concatenate(([0], np.cumsum(part_sizes))).astype(np.int64)
         #: the model index of each snapshot
         self.model_index = np.repeat(np.array(part_model, dtype=np.int64), part_sizes)
-        #: the simulation time [s], the control cycle, and the episode of each snapshot
+        #: the simulation time [s], the cycle (see ``every_n_cycles`` of :class:`Recorder`), and the episode of each snapshot
         self.time = self._concat('time', np.float64)
         self.cycle = self._concat('cycle', np.int64)
         self.episode = self._concat('episode', np.int64)

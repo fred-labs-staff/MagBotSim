@@ -44,7 +44,8 @@ in ``recorder.path``. Every control cycle is recorded; ``every_n_cycles`` record
 Any environment based on ``BasicMagBotEnv`` is recorded this way, with or without an RL API, with no change to the
 environment: the recorder takes its snapshots in MuJoCo's control callback (``mjcb_control``), which MuJoCo calls in
 every ``mj_step()`` and ``mj_forward()``. Recording only reads the simulation; its states are the same as without
-recording. A reset starts a new episode in the same file.
+recording. A ``reset()`` of a single-agent environment starts a new episode in the same file; the other environments
+record their run as one episode.
 
 Reading a Recording
 -------------------
@@ -139,7 +140,7 @@ with MagBotSim's default parameters.
      - the MuJoCo state specification of the ``state`` rows, ``mjSTATE_INTEGRATION``
    * - ``every_n_cycles``
      - (), int64
-     - the recording rate: one snapshot every n-th control cycle
+     - the recording rate: one snapshot every n-th cycle (see ``part_p_cycle``)
    * - ``env_class``
      - (), str
      - the environment's class, ``module:QualifiedName``
@@ -197,7 +198,8 @@ model at every reset; each distinct model is stored once.
      - the simulation time ``data.time`` [s]
    * - ``part_p_cycle``
      - (n,), int64
-     - the number of the control cycle since recording started (counting from 0)
+     - the number of the cycle since recording started (counting from 0): each evaluation of the environment's
+       ``data``, i.e. each control cycle and each ``mj_forward()`` the environment calls, e.g. at a reset
    * - ``part_p_episode``
      - (n,), int64
      - the episode, counting resets since recording started (from 0)
@@ -246,6 +248,9 @@ with the controls applied during that step, and restoring it with ``mj_setState(
 exactly the poses, contacts, forces and sensor values the step computed. Restoring it and calling ``mj_step()``
 gives the next recorded state, bit for bit. When the recording is closed, the current state is added as a last
 snapshot.
+
+Every evaluation counts as a cycle for ``every_n_cycles``, so an ``mj_forward()`` the environment calls, e.g.
+at a reset, shifts which steps are recorded at a rate other than every cycle.
 
 Commands
 ^^^^^^^^
@@ -310,9 +315,11 @@ Events
    * - ``episode_end``
      - ``step()`` of a single-agent environment returns ``terminated`` or ``truncated``. ``terminated``, ``truncated``
    * - ``mover_collision``
-     - ``check_mover_collision()`` detects a collision in the current state (no ``mover_qpos`` given)
+     - ``check_mover_collision()`` detects a collision in the current state (no ``mover_qpos`` given); ``movers``: the
+       names of the movers checked
    * - ``wall_collision``
-     - ``check_wall_collision()`` detects a collision in the current state; ``movers``: the indices of the movers
+     - ``check_wall_collision()`` detects a collision in the current state; ``movers``: the names of the movers that
+       collide with a wall
    * - ``other_collision``
      - ``_check_for_other_collisions_callback()`` of a single-agent environment detects a collision; ``info``
    * - ``model``
