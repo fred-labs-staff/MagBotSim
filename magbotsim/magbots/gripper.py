@@ -44,6 +44,9 @@ class GripperMagBotsAPM4330:
     :param cycle_time: the cycle time used in the BasicMagBotEnv (usually 1ms)
     """
 
+    # the ``magbotsim.Recorder`` recording the environment that holds these MagBots, None if it is not recorded
+    _recorder = None
+
     def __init__(
         self,
         num_magbots: int,
@@ -1117,6 +1120,8 @@ class GripperMagBotsAPM4330:
             [:,0,:]: poses for the mover attached to connection 0; [:,1,:]: poses for the mover attached to connection 1;
             [:,2,:]: poses for the mover attached to connection 2
         """
+        if self._recorder is not None:
+            self._recorder.command('gripper_setpose_requested', gripper_pose_d)
         num_samples = gripper_pose_d.shape[0]
         if isinstance(z_m, float):
             z_m = np.array([z_m] * num_samples)
@@ -1155,6 +1160,8 @@ class GripperMagBotsAPM4330:
         mover_pose_euler_d[:, 1, 5] = c_m1
         mover_pose_euler_d[:, 2, 5] = c_m2
 
+        if self._recorder is not None:
+            self._recorder.command('gripper_mover_setpose', mover_pose_euler_d)
         return mover_pose_euler_d
 
     def get_gripper_pose(self, model: MjModel, data: MjData, indices_magbots: np.ndarray) -> np.ndarray:

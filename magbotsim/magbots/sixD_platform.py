@@ -19,6 +19,9 @@ class SixDPlatformMagBotsAPM4330:
         y-axis) of a platform
     """
 
+    # the ``magbotsim.Recorder`` recording the environment that holds these MagBots, None if it is not recorded
+    _recorder = None
+
     def __init__(self, num_magbots: int, indices_mover_a: np.ndarray, indices_mover_b: np.ndarray) -> None:
         self.num_magbots = num_magbots
         self.magbots = []
@@ -636,6 +639,8 @@ class SixDPlatformMagBotsAPM4330:
             [:,0,:]: poses for the mover that controls the platform's alpha-rotation; [:,1,:]: poses for the mover that controls the
             platform's beta-rotation
         """
+        if self._recorder is not None:
+            self._recorder.command('platform_setpose_requested', platform_pose_d)
         num_samples = platform_pose_d.shape[0]
         if isinstance(mover_z_d, float):
             mover_z_d = np.array([mover_z_d] * num_samples)
@@ -668,8 +673,12 @@ class SixDPlatformMagBotsAPM4330:
             mover_pose_quat_d[:, :, 3:] = rotations_utils.vec_euler2quat(mover_pose_euler_d[:, :, 3:].reshape((-1, 3))).reshape(
                 (num_samples, 2, 4)
             )
+            if self._recorder is not None:
+                self._recorder.command('platform_mover_setpose', mover_pose_quat_d)
             return mover_pose_quat_d
         else:
+            if self._recorder is not None:
+                self._recorder.command('platform_mover_setpose_euler', mover_pose_euler_d)
             return mover_pose_euler_d
 
     def get_platform_pose(self, model: MjModel, data: MjData, indices_magbots: np.ndarray) -> np.ndarray:
