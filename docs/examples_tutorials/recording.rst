@@ -85,7 +85,8 @@ Its output:
     mover heights there: [0.01249 0.01249 0.01249] m
     contacts: 0
 
-``run.snapshot_at(t, episode)`` restores the last snapshot at or before a time, ``run.command(name)`` gives a command
+``run.snapshot_at(t, episode)`` restores the last snapshot at or before a time (it refuses an episode whose time
+restarts, e.g. when an environment without a single-agent ``reset()`` creates new ``data``), ``run.command(name)`` gives a command
 array, and ``run.event_kind``, ``run.event_time``, ``run.event_snapshot`` and ``run.event_info`` give the events.
 A recording that was not closed, or is truncated, raises ``RecordingIncompleteError``;
 ``Recording(path, allow_incomplete=True)`` reads every part written completely, whenever the run ended. ``Recording(path, model_source='xml')`` rebuilds the models from MJCF, for a MuJoCo version that

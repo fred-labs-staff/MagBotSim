@@ -241,6 +241,28 @@ def test_rate_option(tmp_path):
         Recorder(env, tmp_path / 'bad.npz', every_n_cycles=0)
 
 
+def test_index_at_refuses_a_time_that_restarts_within_an_episode(tmp_path):
+    env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=1, render_mode=None)
+    with Recorder(env, tmp_path / 'restart.npz') as rec:
+        for _ in range(10):
+            mujoco.mj_step(env.model, env.data)
+    rec_file = Recording(rec.path)
+    assert rec_file.time[rec_file.index_at(rec_file.time[5])] == rec_file.time[5]
+
+    with Recorder(env, tmp_path / 'restart.npz') as rec:
+        for _ in range(10):
+            mujoco.mj_step(env.model, env.data)
+        # an environment without a single-agent reset() restarts the time within the episode
+        mujoco.mj_resetData(env.model, env.data)
+        for _ in range(3):
+            mujoco.mj_step(env.model, env.data)
+    rec_file = Recording(rec.path)
+    assert np.unique(rec_file.episode).tolist() == [0]
+    with pytest.raises(ValueError, match='restarts'):
+        rec_file.index_at(rec_file.time[5])
+    env.close()
+
+
 def test_an_unclosed_recording_is_readable_at_any_moment(tmp_path):
     env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=1, render_mode=None)
     rec = Recorder(env, tmp_path / 'run.npz', part_size=10)

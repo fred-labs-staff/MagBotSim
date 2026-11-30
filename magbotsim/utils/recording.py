@@ -714,6 +714,8 @@ class Recording:
         :param time: the simulation time [s]
         :param episode: the episode, required if the recording has more than one (the time restarts with each)
         :return: the snapshot index
+        :raises ValueError: if the time restarts within the episode, e.g. when an environment without a single-agent
+            ``reset()`` creates new ``data``; such a snapshot is selected by its index
         """
         indices = np.arange(len(self))
         if episode is None:
@@ -721,6 +723,8 @@ class Recording:
                 raise ValueError('the recording has several episodes; name the episode')
         else:
             indices = indices[self.episode == episode]
+        if np.any(np.diff(self.time[indices]) < 0):
+            raise ValueError('the simulation time restarts within this episode; select the snapshot by its index')
         if len(indices) == 0 or self.time[indices[0]] > time:
             raise ValueError(f'no snapshot at or before t={time}')
         return int(indices[np.searchsorted(self.time[indices], time, side='right') - 1])
