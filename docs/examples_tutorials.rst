@@ -24,6 +24,7 @@ Please use one of our :ref:`environments` as more extensive examples of how to u
    examples_tutorials/custom_mover_mesh
    examples_tutorials/manual_control
    examples_tutorials/mujoco_state
+   examples_tutorials/recording
    examples_tutorials/pettingzoo
 
 .. |br| raw:: html
