@@ -7,12 +7,14 @@ import functools
 import datetime
 import hashlib
 import inspect
+import io
 import json
 import logging
 import os
+import struct
 import tempfile
-import time
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -109,11 +111,6 @@ class Recorder:
         1000. It bounds the memory a long run needs.
     """
 
-    #: the file is closed and reopened after a part at most this often [s of wall time], so that it is a valid ZIP file
-    #: if the run ends without closing the recording; reopening reads the file's whole directory, so doing it after every part
-    #: would make a long run slow
-    checkpoint_interval_s = 10.0
-
     def __init__(self, env: Any, path: str | os.PathLike | None = None, every_n_cycles: int = 1, part_size: int = 1000) -> None:
         env = getattr(env, 'unwrapped', env)
         if not isinstance(env, magbotsim.BasicMagBotEnv):
@@ -133,7 +130,6 @@ class Recorder:
             path = Path.cwd() / f'{type(env).__name__}_{stamp}.npz'
         self.path = Path(path)
         self.closed = False
-        self._last_checkpoint = time.monotonic()
 
         self._error: BaseException | None = None
         self._hooked: list[Any] = []
@@ -158,7 +154,6 @@ class Recorder:
         try:
             self._write_header()
             self._new_model()
-            self._reopen()
             _install_callback()
         except BaseException:
             self._zip.close()
@@ -323,8 +318,9 @@ class Recorder:
         self._num_snapshots += 1
 
     def _flush(self) -> None:
-        """Write the snapshots and events held in memory as one part. The file is reopened, so that it is a valid ZIP file
-        with the parts written so far, if ``checkpoint_interval_s`` has passed since it was last reopened.
+        """Write the snapshots and events held in memory as one part. Each array is complete on disk, with its size and
+        checksum in its local ZIP header, once it is written, so a run that ends before ``close()`` leaves every part
+        written before readable (see ``Recording``'s ``allow_incomplete``).
         """
         n = self._part_rows
         if n == 0 and not self._events:
@@ -346,13 +342,6 @@ class Recorder:
         self._part_rows = 0
         self._part_commands = {}
         self._events = []
-        if time.monotonic() - self._last_checkpoint >= self.checkpoint_interval_s:
-            self._reopen()
-
-    def _reopen(self) -> None:
-        self._last_checkpoint = time.monotonic()
-        self._zip.close()
-        self._zip = zipfile.ZipFile(self.path, 'a', zipfile.ZIP_DEFLATED)
 
     ###################################################
     # Models                                          #
@@ -477,6 +466,83 @@ def records_collision(kind: str):
     return decorator
 
 
+# the last array of each group, written after the others: a group is complete if it is there
+_LAST_HEADER_MEMBER = 'env_params'
+_LAST_MODEL_MEMBER = 'mover_dofadr'
+_LAST_PART_MEMBER = 'event_info'
+
+
+class _LocalHeaderArchive:
+    """The arrays of a recording that has no ZIP central directory, because its run ended before the recording was closed or
+    the file was truncated. The arrays are found from their local ZIP headers, from the start of the file up to the first
+    one that is not complete (missing bytes, a size or checksum that does not match).
+
+    It offers ``files`` and ``archive[name]`` as ``numpy.load()`` does for a complete file.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._members: dict[str, tuple[int, int, int]] = {}
+        size = os.path.getsize(path)
+        with open(path, 'rb') as fh:
+            pos = 0
+            while pos + 30 <= size:
+                fh.seek(pos)
+                header = fh.read(30)
+                signature, _, flags, method, _, _, crc, csize, usize, name_len, extra_len = struct.unpack('<4sHHHHHIIIHH', header)
+                if signature != b'PK\x03\x04' or flags & 0x08 or method not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    break
+                try:
+                    name = fh.read(name_len).decode('utf-8')
+                except UnicodeDecodeError:
+                    break
+                usize, csize = self._zip64_sizes(fh.read(extra_len), usize, csize)
+                data_offset = pos + 30 + name_len + extra_len
+                if usize == 0 or data_offset + csize > size:
+                    break
+                try:
+                    content = self._read(fh, data_offset, csize, method)
+                except zlib.error:
+                    break
+                if len(content) != usize or zlib.crc32(content) != crc:
+                    break
+                self._members[name.removesuffix('.npy')] = (data_offset, csize, method)
+                pos = data_offset + csize
+
+    @staticmethod
+    def _zip64_sizes(extra: bytes, usize: int, csize: int) -> tuple[int, int]:
+        while len(extra) >= 4:
+            tag, length = struct.unpack('<HH', extra[:4])
+            if 4 + length > len(extra):
+                break
+            if tag == 1:
+                values = list(struct.unpack(f'<{length // 8}Q', extra[4 : 4 + length - length % 8]))
+                if usize == 0xFFFFFFFF and values:
+                    usize = values.pop(0)
+                if csize == 0xFFFFFFFF and values:
+                    csize = values.pop(0)
+            extra = extra[4 + length :]
+        return usize, csize
+
+    @staticmethod
+    def _read(fh: Any, offset: int, csize: int, method: int) -> bytes:
+        fh.seek(offset)
+        raw = fh.read(csize)
+        return zlib.decompress(raw, -15) if method == zipfile.ZIP_DEFLATED else raw
+
+    @property
+    def files(self) -> list[str]:
+        """The names of the complete arrays."""
+        return list(self._members)
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        """Read one array."""
+        offset, csize, method = self._members[name]
+        with open(self._path, 'rb') as fh:
+            content = self._read(fh, offset, csize, method)
+        return np.lib.format.read_array(io.BytesIO(content), allow_pickle=False)
+
+
 class Recording:
     """Read a recording written by :class:`Recorder` (see :ref:`recording` for the format). Only MagBotSim and its dependencies
     are needed; the environment is not built.
@@ -487,8 +553,9 @@ class Recording:
     restoring anything.
 
     :param path: the recording file
-    :param allow_incomplete: whether to read a recording that was not closed, defaults to False, i.e. such a recording raises
-        a ``RecordingIncompleteError``. If True, the parts written before the run ended are read.
+    :param allow_incomplete: whether to read a recording that was not closed or is truncated, defaults to False, i.e. such a
+        recording raises a ``RecordingIncompleteError``. If True, every part written completely is read, whenever the run
+        ended; the snapshots and events of the part being written are lost.
     :param model_source: ``'mjb'`` (default) to build each model exactly from MuJoCo's binary model, which requires the MuJoCo
         version that recorded it, or ``'xml'`` to build it from the saved MJCF, which other MuJoCo versions read but which does
         not rebuild the model bit for bit
@@ -499,13 +566,18 @@ class Recording:
             raise ValueError("model_source must be 'mjb' or 'xml'")
         self.path = Path(path)
         self.model_source = model_source
+        if not self.path.is_file():
+            raise FileNotFoundError(self.path)
         try:
             self._npz = np.load(self.path, allow_pickle=False)
-        except (zipfile.BadZipFile, OSError, ValueError) as e:
-            raise RecordingError(f'{self.path} cannot be read as a recording; it may be truncated: {e}') from e
+        except (zipfile.BadZipFile, OSError, ValueError, EOFError):
+            # no ZIP central directory: the run ended before the recording was closed, or the file was truncated
+            self._npz = _LocalHeaderArchive(self.path)
         files = set(self._npz.files)
         if 'format' not in files or str(self._npz['format']) != FORMAT_NAME:
-            raise RecordingError(f'{self.path} is not a MagBotSim recording')
+            raise RecordingError(f'{self.path} is not a MagBotSim recording, or it is truncated within its header')
+        if _LAST_HEADER_MEMBER not in files:
+            raise RecordingError(f'{self.path} is truncated within its header')
         self.format_version = int(self._npz['format_version'])
         if self.format_version > FORMAT_VERSION:
             raise RecordingError(
@@ -514,7 +586,8 @@ class Recording:
         self.complete = 'end' in files
         if not self.complete and not allow_incomplete:
             raise RecordingIncompleteError(
-                f'{self.path} was not closed: the run ended before the recording did. Pass allow_incomplete=True to read its parts.'
+                f'{self.path} was not closed (the run ended before the recording did) or is truncated. '
+                'Pass allow_incomplete=True to read the parts written completely.'
             )
 
         #: the MagBotSim and MuJoCo versions that wrote the recording
@@ -526,8 +599,10 @@ class Recording:
         self.every_n_cycles = int(self._npz['every_n_cycles'])
         self.state_spec = int(self._npz['state_spec'])
 
-        self._parts = sorted({name[: len('part_000000')] for name in files if name.startswith('part_')})
-        self.num_models = len({name[: len('model_000000')] for name in files if name.startswith('model_')})
+        models = sorted({name[: len('model_000000')] for name in files if name.startswith('model_')})
+        self.num_models = len([m for m in models if f'{m}_{_LAST_MODEL_MEMBER}' in files])
+        parts = sorted({name[: len('part_000000')] for name in files if name.startswith('part_')})
+        self._parts = [p for p in parts if f'{p}_{_LAST_PART_MEMBER}' in files and int(self._npz[f'{p}_model']) < self.num_models]
         if self.complete:
             end = json.loads(str(self._npz['end']))
             if end['num_parts'] != len(self._parts) or end['num_models'] != self.num_models:

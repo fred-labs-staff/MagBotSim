@@ -87,8 +87,8 @@ Its output:
 
 ``run.snapshot_at(t, episode)`` restores the last snapshot at or before a time, ``run.command(name)`` gives a command
 array, and ``run.event_kind``, ``run.event_time``, ``run.event_snapshot`` and ``run.event_info`` give the events.
-A recording that was not closed raises ``RecordingIncompleteError``; ``Recording(path, allow_incomplete=True)`` reads
-the parts it holds. ``Recording(path, model_source='xml')`` rebuilds the models from MJCF, for a MuJoCo version that
+A recording that was not closed, or is truncated, raises ``RecordingIncompleteError``;
+``Recording(path, allow_incomplete=True)`` reads every part written completely, whenever the run ended. ``Recording(path, model_source='xml')`` rebuilds the models from MJCF, for a MuJoCo version that
 cannot read the binary model; the derived quantities are then close to, but not exactly, those of the run.
 
 What a Recording Does Not Hold
@@ -108,10 +108,12 @@ File Format
 -----------
 
 A recording is a ZIP file of NumPy ``.npy`` arrays, compressed with DEFLATE, i.e. the format of
-``numpy.savez_compressed()``. ``numpy.load()`` opens it, and :class:`magbotsim.Recording` reads it (see below).
-The file is written in parts while the simulation runs, so the memory a long run needs is bounded by one part. At most
-every 10 s of wall time, the file is made a valid ZIP file of the parts written so far, so that a run which ends without
-closing its recording leaves a file that can still be read (it is then incomplete, see ``end`` below).
+``numpy.savez_compressed()``. ``numpy.load()`` opens a closed recording, and :class:`magbotsim.Recording` reads it
+(see below). The file is written in parts while the simulation runs, so the memory a long run needs is bounded by one
+part. Each array is complete on disk once it is written, with its size and checksum in its local ZIP header; the ZIP
+directory at the end of the file is written by ``close()``. A run that ends without closing its recording therefore
+leaves a file that ``numpy.load()`` cannot open, but whose parts written completely ``Recording`` reads from their
+local headers (it is then incomplete, see ``end`` below).
 
 The arrays are named as follows (``k`` is a model index, ``p`` a part index, both zero-padded to six digits).
 Strings are NumPy unicode arrays (no pickled objects). Units are those of the model, i.e. m, kg, s and rad
@@ -311,7 +313,9 @@ Events
    * - Kind
      - When, and the keys of its info
    * - ``reset``
-     - ``reset()`` of a single-agent environment is called; a new episode begins. ``seed``
+     - ``reset()`` of a single-agent environment is called; a new episode begins. It is recorded when ``reset()``
+       begins, so its time is that of the previous episode's last state; its snapshot is the new episode's first.
+       ``seed``
    * - ``episode_end``
      - ``step()`` of a single-agent environment returns ``terminated`` or ``truncated``. ``terminated``, ``truncated``
    * - ``mover_collision``

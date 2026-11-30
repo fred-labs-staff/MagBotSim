@@ -241,28 +241,55 @@ def test_rate_option(tmp_path):
         Recorder(env, tmp_path / 'bad.npz', every_n_cycles=0)
 
 
-def test_truncated_and_unclosed_recordings_fail_loudly(tmp_path):
+def test_an_unclosed_recording_is_readable_at_any_moment(tmp_path):
     env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=1, render_mode=None)
     rec = Recorder(env, tmp_path / 'run.npz', part_size=10)
-    rec.checkpoint_interval_s = 0.0  # a valid ZIP file after every part
-    for _ in range(35):
+    copies = {}
+    for step in range(1, 60):
         mujoco.mj_step(env.model, env.data)
-    # the file is a valid ZIP file after every part, but without its end until it is closed
-    unclosed = tmp_path / 'unclosed.npz'
-    shutil.copy(rec.path, unclosed)
+        if step % 7 == 0:  # moments that are not right after a part is written
+            copies[step] = tmp_path / f'unclosed_{step}.npz'
+            shutil.copy(rec.path, copies[step])
     rec.close()
+    full = Recording(rec.path).states()
 
-    with pytest.raises(RecordingIncompleteError):
-        Recording(unclosed)
-    partial = Recording(unclosed, allow_incomplete=True)
-    assert not partial.complete
-    assert len(partial) == 30
+    for step, unclosed in copies.items():
+        with pytest.raises(RecordingIncompleteError):
+            Recording(unclosed)
+        partial = Recording(unclosed, allow_incomplete=True)
+        assert not partial.complete
+        # a part is written when the snapshot after it is taken: every complete part is read
+        assert len(partial) == 10 * ((step - 1) // 10)
+        if len(partial):
+            assert np.array_equal(partial.states(), full[: len(partial)])
 
+
+def test_a_truncated_recording_fails_loudly_or_reads_its_complete_parts(tmp_path):
+    env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=1, render_mode=None)
+    with Recorder(env, tmp_path / 'run.npz', part_size=10) as rec:
+        for _ in range(55):
+            mujoco.mj_step(env.model, env.data)
+    full = Recording(rec.path).states()
     content = rec.path.read_bytes()
     truncated = tmp_path / 'truncated.npz'
-    truncated.write_bytes(content[: len(content) // 2])
-    with pytest.raises(RecordingError):
-        Recording(truncated)
+    for cut in np.linspace(0, len(content) - 1, 23).astype(int):
+        truncated.write_bytes(content[:cut])
+        try:
+            whole = Recording(truncated)
+        except RecordingError:
+            pass
+        else:
+            # cut within the ZIP directory, after every array: the recording is whole
+            assert whole.complete
+            assert np.array_equal(whole.states(), full)
+            continue
+        try:
+            partial = Recording(truncated, allow_incomplete=True)
+        except RecordingError:
+            continue  # cut within the header or the model
+        assert len(partial) % 10 == 0
+        if len(partial):
+            assert np.array_equal(partial.states(), full[: len(partial)])
 
 
 def test_a_failed_write_raises(tmp_path, monkeypatch):
