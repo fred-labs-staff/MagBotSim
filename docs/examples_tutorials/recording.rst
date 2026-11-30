@@ -9,6 +9,100 @@ control cycle, the commands as they were requested and applied, and what the env
 contacts and their forces, sensor values, and actuator forces, can then be computed afterwards from the
 recording, without running the environment again. Recording is off by default.
 
+Recording
+---------
+
+A :class:`magbotsim.Recorder` records an environment from its creation until ``close()``, the end of a ``with`` block,
+or ``env.close()``. Without a path, it writes ``<EnvClass>_<UTC time>.npz`` in the current directory and names the file
+in ``recorder.path``. Every control cycle is recorded; ``every_n_cycles`` records every n-th instead.
+
+.. code-block:: python
+
+    import gymnasium as gym
+    import numpy as np
+    import magbotsim
+
+    gym.register_envs(magbotsim)
+
+    env = gym.make(
+        'LongHorizonGlobalTrajectoryPlanningEnv-v0',
+        layout_tiles=np.ones((4, 4)),
+        num_movers=3,
+        show_2D_plot=False,
+        render_mode=None,
+    )
+    env.reset(seed=0)
+    env.action_space.seed(0)
+
+    with magbotsim.Recorder(env, 'run.npz') as recorder:
+        for _ in range(25):
+            observation, reward, terminated, truncated, info = env.step(env.action_space.sample())
+            if terminated or truncated:
+                env.reset()
+    env.close()
+
+Any environment based on ``BasicMagBotEnv`` is recorded this way, with or without an RL API, with no change to the
+environment: the recorder takes its snapshots in MuJoCo's control callback (``mjcb_control``), which MuJoCo calls in
+every ``mj_step()`` and ``mj_forward()``. Recording only reads the simulation; its states are the same as without
+recording. A reset starts a new episode in the same file.
+
+Reading a Recording
+-------------------
+
+A :class:`magbotsim.Recording` reads the file with nothing but MagBotSim. The mover poses and velocities, times,
+episodes, commands and events come directly from the file; ``snapshot(i)`` restores snapshot ``i`` into an ``MjData``
+and calls ``mj_forward()``, which gives every quantity MuJoCo derives from the state. The following example computes
+from the recording above what the run did not compute: the movers' heights, the distance between two movers, and the
+contacts of one cycle.
+
+.. code-block:: python
+
+    run = magbotsim.Recording('run.npz')
+    print(run)
+    print(run.command_names)
+
+    qpos = run.mover_qpos()  # (snapshots, movers, 7), no restoring needed
+    height = qpos[:, :, 2]  # the height of each mover's centre above the tiles [m]
+    distance_01 = np.linalg.norm(qpos[:, 0, :2] - qpos[:, 1, :2], axis=1)  # [m]
+    i = int(np.argmin(distance_01))
+    print(f'closest approach of movers 0 and 1: {distance_01[i]:.4f} m at t={run.time[i]:.3f} s (episode {run.episode[i]})')
+    print(f'mover heights there: {np.round(height[i], 5)} m')
+
+    data = run.snapshot(i)  # an MjData after mj_forward
+    model = run.model(run.model_index[i])
+    print('contacts:', data.ncon)
+    for contact in data.contact[: data.ncon]:
+        print(model.geom(contact.geom1).name, model.geom(contact.geom2).name, contact.dist)
+
+Its output:
+
+.. code-block:: text
+
+    Recording('run.npz', magbotsim.rl_envs.trajectory_planning.long_horizon_global_trajectory_planning_env:LongHorizonGlobalTrajectoryPlanningEnv, 909 snapshots, 5 episodes)
+    ['action_applied', 'action_requested', 'mover_pose_requested', 'mover_wrench_applied', 'mover_wrench_requested']
+    closest approach of movers 0 and 1: 0.2435 m at t=0.216 s (episode 3)
+    mover heights there: [0.01249 0.01249 0.01249] m
+    contacts: 0
+
+``run.snapshot_at(t, episode)`` restores the last snapshot at or before a time, ``run.command(name)`` gives a command
+array, and ``run.event_kind``, ``run.event_time``, ``run.event_snapshot`` and ``run.event_info`` give the events.
+A recording that was not closed raises ``RecordingIncompleteError``; ``Recording(path, allow_incomplete=True)`` reads
+the parts it holds. ``Recording(path, model_source='xml')`` rebuilds the models from MJCF, for a MuJoCo version that
+cannot read the binary model; the derived quantities are then close to, but not exactly, those of the run.
+
+What a Recording Does Not Hold
+------------------------------
+
+* The Python state of controllers, e.g. the integrated yaw error of the gripper MagBot or a random number generator:
+  a snapshot restores the world, but continuing a run from it with the same controller is not the same run.
+* The actions of multi-agent environments, whose ``step()`` is the environment's own; their states and collisions are
+  recorded.
+* Commands of controllers and MagBots that the environment does not hold as attributes.
+* Runs with the RK4 integrator, which evaluates the dynamics four times per step; a recorder refuses them.
+
+A recorder needs MuJoCo's control callback, which is global to the process; it refuses to start when another callback is
+set. Several environments in one process can be recorded at the same time.
+
 File Format
 -----------
 
