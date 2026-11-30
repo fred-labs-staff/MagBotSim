@@ -292,6 +292,27 @@ def test_a_truncated_recording_fails_loudly_or_reads_its_complete_parts(tmp_path
             assert np.array_equal(partial.states(), full[: len(partial)])
 
 
+def test_an_incomplete_recording_names_only_the_commands_it_reads(tmp_path):
+    env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=1, render_mode=None)
+    with Recorder(env, tmp_path / 'run.npz', part_size=10) as rec:
+        for step in range(25):
+            if step == 12:  # a command first given in the second part
+                rec.command('setpoint', [1.0, 2.0])
+            mujoco.mj_step(env.model, env.data)
+    content = rec.path.read_bytes()
+    truncated = tmp_path / 'truncated.npz'
+    cut = content.find(b'part_000001_cmd_setpoint')
+    # a cut at the end of every array of the second part: its command array may be complete while the part is not
+    while (cut := content.find(b'PK\x03\x04', cut + 1)) != -1:
+        truncated.write_bytes(content[:cut])
+        partial = Recording(truncated, allow_incomplete=True)
+        assert len(partial) in (10, 20, 26)
+        if len(partial) == 10:
+            assert partial.command_names == []
+        else:
+            assert partial.command('setpoint').shape == (len(partial), 2)
+
+
 def test_a_failed_write_raises(tmp_path, monkeypatch):
     env = make_planning_env()
     env.reset(seed=0)

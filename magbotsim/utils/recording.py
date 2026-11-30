@@ -626,7 +626,8 @@ class Recording:
         self.event_snapshot = self._concat('event_snapshot', np.int64)
         self.event_info = [json.loads(s) for s in self._concat('event_info', np.str_)]
 
-        self.command_names = sorted({name.split('_cmd_', 1)[1] for name in files if name.startswith('part_') and '_cmd_' in name})
+        #: the names of the command arrays of the parts read
+        self.command_names = sorted({name.split('_cmd_', 1)[1] for p in self._parts for name in files if name.startswith(f'{p}_cmd_')})
         self._models: dict[int, mujoco.MjModel] = {}
         self._commands: dict[str, np.ndarray] = {}
 
