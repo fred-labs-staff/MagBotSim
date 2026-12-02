@@ -367,6 +367,25 @@ def test_another_control_callback_is_not_replaced(tmp_path):
         mujoco.set_mjcb_control(None)
 
 
+def test_a_callback_replaced_during_the_recording_fails_it(tmp_path):
+    env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=1, render_mode=None)
+    rec = Recorder(env, tmp_path / 'run.npz')
+    mujoco.mj_step(env.model, env.data)
+    foreign = recording._CALLBACK_TYPE(lambda m, d: None)
+    mujoco.set_mjcb_control(foreign)
+    try:
+        mujoco.mj_step(env.model, env.data)
+        with pytest.raises(RecordingError, match='replaced'):
+            rec.event('reset')
+        with pytest.raises(RecordingError, match='failed'):
+            rec.close()
+        assert mujoco.get_mjcb_control() is foreign
+    finally:
+        mujoco.set_mjcb_control(None)
+    with pytest.raises(RecordingError):
+        Recording(rec.path)
+
+
 def test_memory_is_bounded_by_one_part(tmp_path):
     env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=1, render_mode=None)
     num_cycles, part_size = 50_000, 1000

@@ -3,8 +3,8 @@
 ##########################################################
 
 import ctypes
-import functools
 import datetime
+import functools
 import hashlib
 import inspect
 import io
@@ -88,6 +88,10 @@ def _install_callback() -> None:
         raise RecordingError('another MuJoCo control callback (mjcb_control) is set; a recording needs it and does not replace it')
 
 
+def _callback_replaced() -> bool:
+    return mujoco.get_mjcb_control() is not _MJCB_CONTROL
+
+
 def _uninstall_callback() -> None:
     if mujoco.get_mjcb_control() is _MJCB_CONTROL:
         mujoco.set_mjcb_control(None)
@@ -139,7 +143,6 @@ class Recorder:
         self._episode = 0
         self._models: dict[str, int] = {}
         self._model_index = -1
-        self._model_address = None
         self._data_address_seen = None
         self._commands: dict[str, np.ndarray] = {}
         self._events: list[tuple[float, str, int, str]] = []
@@ -189,7 +192,7 @@ class Recorder:
             requested pose in an array of all movers; entries not set are NaN
         :param count: the number of entries, required with ``index``
         """
-        if self._error is not None or self.closed:
+        if self._error is not None or self.closed or _callback_replaced():
             self.raise_if_failed()
         if index is None:
             self._commands[name] = np.array(value, dtype=np.float64)
@@ -223,7 +226,8 @@ class Recorder:
         self._events.append((float(self.env.data.time), kind, self._num_snapshots, json.dumps(_to_json(info))))
 
     def raise_if_failed(self) -> None:
-        """Raise the error that made the recording fail, if any, e.g. a failed write."""
+        """Raise the error that made the recording fail, if any, e.g. a failed write or the control callback replaced."""
+        self._check_callback()
         if self._error is not None:
             raise RecordingError(f'recording to {self.path} failed; the file is incomplete') from self._error
         if self.closed:
@@ -239,6 +243,7 @@ class Recorder:
         """
         if self.closed:
             return
+        self._check_callback()
         self._detach()
         if self._error is not None:
             self._zip.close()
@@ -257,6 +262,11 @@ class Recorder:
         finally:
             self._zip.close()
             self.closed = True
+
+    def _check_callback(self) -> None:
+        # Code that replaces MuJoCo's control callback during a run stops the snapshots; the recording then fails.
+        if self._error is None and not self.closed and _callback_replaced():
+            self._error = RecordingError('the MuJoCo control callback (mjcb_control) was replaced during the recording')
 
     def _detach(self) -> None:
         if self in _ACTIVE_RECORDERS:
