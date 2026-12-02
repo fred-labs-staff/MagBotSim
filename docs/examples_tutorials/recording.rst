@@ -103,7 +103,9 @@ What a Recording Does Not Hold
 * Runs with the RK4 integrator, which evaluates the dynamics four times per step; a recorder refuses them.
 
 A recorder needs MuJoCo's control callback, which is global to the process; it refuses to start when another callback is
-set. Several environments in one process can be recorded at the same time.
+set. Code that replaces the callback during a run, even if it restores it later, makes the recording fail: a recorder
+checks the callback whenever a command, an event or ``close()`` reaches it, and the simulation time from one cycle to the
+next, so that no cycle goes unrecorded. Several environments in one process can be recorded at the same time.
 
 File Format
 -----------

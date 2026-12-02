@@ -144,6 +144,7 @@ class Recorder:
         self._models: dict[str, int] = {}
         self._model_index = -1
         self._data_address_seen = None
+        self._last_time: float | None = None
         self._commands: dict[str, np.ndarray] = {}
         self._events: list[tuple[float, str, int, str]] = []
         self._part_rows = 0
@@ -220,6 +221,7 @@ class Recorder:
         """
         self.raise_if_failed()
         if kind == 'reset':
+            self._last_time = None
             if self._num_snapshots > 0:
                 self._episode += 1
             self._commands = {}
@@ -296,11 +298,24 @@ class Recorder:
         try:
             if self._data_address() != self._data_address_seen:
                 self._switch_model()
+            self._check_time_is_continuous()
             if self._num_cycles % self.every_n_cycles == 0:
                 self._take_snapshot()
             self._num_cycles += 1
         except BaseException as e:
             self._error = e
+
+    def _check_time_is_continuous(self) -> None:
+        # Every mj_step advances the time by one timestep and calls the callback once. A larger step forward means cycles
+        # ran without the callback, e.g. while other code had replaced it and then restored it. A step back is a reset.
+        time = float(self.env.data.time)
+        last = self._last_time
+        self._last_time = time
+        if last is not None and time > last + 1.5 * self.env.model.opt.timestep:
+            raise RecordingError(
+                f'the simulation time jumped from {last} s to {time} s between two cycles: cycles ran without the '
+                'recording, e.g. while the MuJoCo control callback (mjcb_control) was replaced'
+            )
 
     def _take_snapshot(self) -> None:
         for name, value in self._commands.items():
@@ -358,6 +373,7 @@ class Recorder:
     ###################################################
 
     def _switch_model(self) -> None:
+        self._last_time = None
         self._flush()
         self._commands = {}
         self._new_model()
