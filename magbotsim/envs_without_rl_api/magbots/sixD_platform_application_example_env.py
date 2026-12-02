@@ -10,9 +10,12 @@ from magbotsim import BasicMagBotEnv, SixDPlatformMagBotsAPM4330, MoverImpedance
 class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
     """Application example environment with one 6D-Platform MagBot. The task is to pick up a product from a supply station and
     place it in a container.
+
+    :param render_mode: the mode that is used to render the frames ('human', 'rgb_array' or None), defaults to 'human', i.e. the
+        MuJoCo passive viewer in a window. If set to None, no viewer is initialized, e.g. to run without a display.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, render_mode: str | None = 'human') -> None:
         # product
         self.product_joint_name = 'product_joint'
         # mover parameters, collision parameters and initial start positions
@@ -53,6 +56,7 @@ class SixDPlatformMagBotApplicationExampleEnv(BasicMagBotEnv):
             collision_params=collision_params,
             initial_mover_start_xy_pos=self.initial_mover_start_xy_pos,
             custom_model_xml_strings=None,
+            render_mode=render_mode,
             use_mj_passive_viewer=True,
         )
 

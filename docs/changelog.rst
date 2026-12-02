@@ -10,6 +10,14 @@ General
    compressed ``.npz`` file with the MuJoCo model, the integration state of every control cycle, the commands as requested
    and applied (actions, mover poses and wrenches, MagBot setposes and their inverse kinematics), and events (resets, ends
    of episodes, collisions). ``Recording`` reads it back and restores any snapshot. See :ref:`recording`.
+2. Added ``render_mode`` to the MagBot example environments (``SixDPlatformMagBotExampleEnv``, ``GripperMagBotExampleEnv``,
+   ``SixDPlatformMagBotApplicationExampleEnv``, ``GripperMagBotApplicationExampleEnv``). It defaults to ``'human'`` as
+   before; ``render_mode=None`` runs them without a viewer, e.g. without a display.
+
+Bug Fixes
+^^^^^^^^^
+1. MagBotSim imports and runs with NumPy 1.26 again: ``np.bool``, which NumPy 1.24 to 1.26 lack, is replaced by
+   ``np.bool_`` and ``bool``. The dependencies now say ``numpy>=1.26``.
 
 Pre-Release v1.4.0a4 (2026-11-27)
 ---------------------------------

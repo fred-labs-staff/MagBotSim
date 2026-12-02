@@ -5,9 +5,13 @@ from magbotsim import BasicMagBotEnv, GripperMagBotsAPM4330, GripperMagBotsAPM43
 
 
 class GripperMagBotApplicationExampleEnv(BasicMagBotEnv):
-    """Pick-and-place example environment with one Gripper MagBot."""
+    """Pick-and-place example environment with one Gripper MagBot.
 
-    def __init__(self) -> None:
+    :param render_mode: the mode that is used to render the frames ('human', 'rgb_array' or None), defaults to 'human', i.e. the
+        MuJoCo passive viewer in a window. If set to None, no viewer is initialized, e.g. to run without a display.
+    """
+
+    def __init__(self, render_mode: str | None = 'human') -> None:
         # product
         self.product_joint_name = 'product_joint'
         # mover parameters, collision parameters and initial start positions
@@ -50,6 +54,7 @@ class GripperMagBotApplicationExampleEnv(BasicMagBotEnv):
             collision_params=collision_params,
             initial_mover_start_xy_pos=self.initial_mover_start_xy_pos,
             custom_model_xml_strings=None,
+            render_mode=render_mode,
             use_mj_passive_viewer=True,
         )
 
