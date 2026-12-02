@@ -16,7 +16,7 @@ General
 
 Bug Fixes
 ^^^^^^^^^
-1. MagBotSim imports and runs with NumPy 1.26 again: ``np.bool``, which NumPy 1.24 to 1.26 lack, is replaced by
+1. MagBotSim imports and runs with NumPy 1.24 to 1.26, which lack ``np.bool``: it is replaced by
    ``np.bool_`` and ``bool``. The dependencies now say ``numpy>=1.26``.
 
 Pre-Release v1.4.0a4 (2026-11-27)
