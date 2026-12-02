@@ -65,11 +65,11 @@ class MoverImpedanceController:
 
         # enable/disable joints
         if joint_mask is None:
-            self.joint_mask = np.ones(6).astype(np.bool)
+            self.joint_mask = np.ones(6).astype(bool)
         else:
             assert joint_mask.shape == (6,)
             assert (np.bitwise_or(joint_mask == 0, joint_mask == 1)).all()
-            self.joint_mask = joint_mask.astype(np.bool)
+            self.joint_mask = joint_mask.astype(bool)
 
         # error scaling
         self.set_pose_err_scale(pose_err_scale)
@@ -137,7 +137,7 @@ class MoverImpedanceController:
         """
         assert new_joint_mask.shape == (6,)
         assert (np.bitwise_or(new_joint_mask == 0, new_joint_mask == 1)).all()
-        self.joint_mask = new_joint_mask.astype(np.bool)
+        self.joint_mask = new_joint_mask.astype(bool)
 
     def generate_actuator_xml_string(self, idx_mover: int) -> str:
         """Generate an actuator XML string which can be added to the MuJoCo model XML string. Note that only actuators for DoFs that
