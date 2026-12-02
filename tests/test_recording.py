@@ -397,8 +397,9 @@ def test_a_callback_replaced_and_restored_during_the_recording_fails_it(tmp_path
     finally:
         mujoco.set_mjcb_control(saved)
     mujoco.mj_step(env.model, env.data)
-    with pytest.raises(RecordingError, match='failed'):
+    with pytest.raises(RecordingError, match='failed') as failed:
         rec.close()
+    assert 'jumped' in str(failed.value.__cause__)
     with pytest.raises(RecordingError):
         Recording(rec.path)
 
