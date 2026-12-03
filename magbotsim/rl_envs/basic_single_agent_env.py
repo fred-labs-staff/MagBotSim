@@ -134,6 +134,8 @@ class BasicMagBotSingleAgentEnv(BasicMagBotEnv, gym.Env, ABC):
         :param options: a dictionary that can be used to specify additional reset options, e.g. object parameters; defaults to None
         :return: initial observation and auxiliary information contained in the 'info' dictionary
         """
+        if self._recorder is not None:
+            self._recorder.event('reset', seed=seed)
         # reset RNG of the environment if seed is not None
         super().reset(seed=seed)
         if seed is not None:
@@ -216,6 +218,8 @@ class BasicMagBotSingleAgentEnv(BasicMagBotEnv, gym.Env, ABC):
                 - whether the truncation condition is satisfied
                 - auxiliary information contained in the 'info' dictionary
         """
+        if self._recorder is not None:
+            self._recorder.command('action_requested', action)
         # make sure that shape is correct and action is within action space
         if not isinstance(action, int):
             assert action.shape == self.action_space.shape, 'action dim != action_space dim'
@@ -225,6 +229,8 @@ class BasicMagBotSingleAgentEnv(BasicMagBotEnv, gym.Env, ABC):
 
         # custom callback to add more functionality
         action = self._step_callback(action)
+        if self._recorder is not None:
+            self._recorder.command('action_applied', action)
 
         # integration and collision check
         for _ in range(0, self.num_cycles):
@@ -298,6 +304,11 @@ class BasicMagBotSingleAgentEnv(BasicMagBotEnv, gym.Env, ABC):
             reward = reward[0]
 
         self._on_step_end_callback(observation)
+        if self._recorder is not None:
+            if other_collision:
+                self._recorder.event('other_collision', info=collision_info)
+            if terminated or truncated:
+                self._recorder.event('episode_end', terminated=terminated, truncated=truncated)
 
         return observation, reward, terminated, truncated, info
 

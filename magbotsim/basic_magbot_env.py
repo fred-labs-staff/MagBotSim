@@ -11,6 +11,7 @@ import numpy as np
 from gymnasium import logger
 
 from magbotsim.utils import geometry_2D_utils, mujoco_utils, rendering
+from magbotsim.utils.recording import records_collision
 
 INVALID_MOVER_SHAPE_ERROR = "Invalid mover shape. Supported shapes are: 'box', 'cylinder', 'mesh'"
 
@@ -167,6 +168,17 @@ class BasicMagBotEnv:
     """
 
     metadata = {'render_modes': ['human', 'rgb_array'], 'render_fps': 60}
+
+    # the ``magbotsim.Recorder`` recording this environment, None if it is not recorded
+    _recorder = None
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> 'BasicMagBotEnv':
+        """Create the environment and keep the constructor's arguments, so that a recording can name the parameters of the
+        environment it recorded.
+        """
+        env = super().__new__(cls)
+        env._init_arguments = (args, kwargs)
+        return env
 
     def __init__(
         self,
@@ -363,13 +375,18 @@ class BasicMagBotEnv:
         pass
 
     def close(self) -> None:
-        """Close the environment."""
-        if self.render_mode is not None:
-            self.viewer_collection.close()
+        """Close the environment, and its recording if it is recorded."""
+        try:
+            if self._recorder is not None:
+                self._recorder.close()
+        finally:
+            if self.render_mode is not None:
+                self.viewer_collection.close()
 
     ###################################################
     # Collision and position validation checks        #
     ###################################################
+    @records_collision('mover_collision')
     def check_mover_collision(
         self,
         mover_names: list[str],
@@ -581,6 +598,7 @@ class BasicMagBotEnv:
 
         return np.concatenate(all_a), np.concatenate(all_b)
 
+    @records_collision('wall_collision')
     def check_wall_collision(
         self,
         mover_names: list[str],

@@ -4,6 +4,8 @@ Beckhoff
 beckhoff
 benchmarking
 changelog
+ctypes
+DEFLATE
 dimensionality
 DoF
 dofadr
@@ -22,6 +24,8 @@ macOS
 magbots
 Makespan
 matplotlib
+MJB
+MJCF
 mjData
 mjModel
 mjObj
@@ -31,6 +35,7 @@ mujoco
 ndarray
 ndim
 noop
+npz
 num
 numpy
 offscreen
@@ -60,6 +65,8 @@ Rexroth
 rgb
 rng
 setpoints
+setpose
+setposes
 sqrt
 stl
 str
@@ -67,6 +74,8 @@ subclassing
 th
 timestep
 translational
+unicode
+unwrapped
 utils
 vectorized
 velo

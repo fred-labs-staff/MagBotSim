@@ -33,6 +33,9 @@ class MoverImpedanceController:
     inertia of the mover body about the axes of the mover frame.
     """
 
+    # the ``magbotsim.Recorder`` recording the environment that holds this controller, None if it is not recorded
+    _recorder = None
+
     def __init__(
         self,
         model: MjModel,
@@ -201,6 +204,8 @@ class MoverImpedanceController:
         """
         assert pos_d.shape == (3,)
         assert quat_d.shape == (4,)
+        if self._recorder is not None:
+            self._recorder.mover_command(self, 'mover_pose_requested', np.concatenate((pos_d, quat_d)))
         quat_d = quat_d.astype(np.float64)
 
         # update damping if required
@@ -242,7 +247,11 @@ class MoverImpedanceController:
         )
 
         # modify the computed controls, if desired
+        if self._recorder is not None:
+            self._recorder.mover_command(self, 'mover_wrench_requested', ctrl)
         ctrl = self.ctrl_callback(ctrl=ctrl.copy())
+        if self._recorder is not None:
+            self._recorder.mover_command(self, 'mover_wrench_applied', np.where(self.joint_mask.astype(bool), ctrl, np.nan))
 
         # set controls
         if hasattr(self, 'actuator_ids'):

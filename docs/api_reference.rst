@@ -27,6 +27,7 @@ A detailed documentation of all basic environments, MagBots, and utilities can b
    api_reference/geometry_2D_utils
    api_reference/mujoco_utils
    api_reference/benchmark_utils
+   api_reference/recording
 
 .. |br| raw:: html
 
