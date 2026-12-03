@@ -3,8 +3,8 @@
 ##########################################################
 
 import ctypes
-import functools
 import datetime
+import functools
 import hashlib
 import inspect
 import io
@@ -88,6 +88,10 @@ def _install_callback() -> None:
         raise RecordingError('another MuJoCo control callback (mjcb_control) is set; a recording needs it and does not replace it')
 
 
+def _callback_replaced() -> bool:
+    return mujoco.get_mjcb_control() is not _MJCB_CONTROL
+
+
 def _uninstall_callback() -> None:
     if mujoco.get_mjcb_control() is _MJCB_CONTROL:
         mujoco.set_mjcb_control(None)
@@ -139,8 +143,8 @@ class Recorder:
         self._episode = 0
         self._models: dict[str, int] = {}
         self._model_index = -1
-        self._model_address = None
         self._data_address_seen = None
+        self._last_time: float | None = None
         self._commands: dict[str, np.ndarray] = {}
         self._events: list[tuple[float, str, int, str]] = []
         self._part_rows = 0
@@ -189,7 +193,7 @@ class Recorder:
             requested pose in an array of all movers; entries not set are NaN
         :param count: the number of entries, required with ``index``
         """
-        if self._error is not None or self.closed:
+        if self._error is not None or self.closed or _callback_replaced():
             self.raise_if_failed()
         if index is None:
             self._commands[name] = np.array(value, dtype=np.float64)
@@ -217,13 +221,15 @@ class Recorder:
         """
         self.raise_if_failed()
         if kind == 'reset':
+            self._last_time = None
             if self._num_snapshots > 0:
                 self._episode += 1
             self._commands = {}
         self._events.append((float(self.env.data.time), kind, self._num_snapshots, json.dumps(_to_json(info))))
 
     def raise_if_failed(self) -> None:
-        """Raise the error that made the recording fail, if any, e.g. a failed write."""
+        """Raise the error that made the recording fail, if any, e.g. a failed write or the control callback replaced."""
+        self._check_callback()
         if self._error is not None:
             raise RecordingError(f'recording to {self.path} failed; the file is incomplete') from self._error
         if self.closed:
@@ -239,6 +245,7 @@ class Recorder:
         """
         if self.closed:
             return
+        self._check_callback()
         self._detach()
         if self._error is not None:
             self._zip.close()
@@ -257,6 +264,11 @@ class Recorder:
         finally:
             self._zip.close()
             self.closed = True
+
+    def _check_callback(self) -> None:
+        # Code that replaces MuJoCo's control callback during a run stops the snapshots; the recording then fails.
+        if self._error is None and not self.closed and _callback_replaced():
+            self._error = RecordingError('the MuJoCo control callback (mjcb_control) was replaced during the recording')
 
     def _detach(self) -> None:
         if self in _ACTIVE_RECORDERS:
@@ -286,11 +298,24 @@ class Recorder:
         try:
             if self._data_address() != self._data_address_seen:
                 self._switch_model()
+            self._check_time_is_continuous()
             if self._num_cycles % self.every_n_cycles == 0:
                 self._take_snapshot()
             self._num_cycles += 1
         except BaseException as e:
             self._error = e
+
+    def _check_time_is_continuous(self) -> None:
+        # Every mj_step advances the time by one timestep and calls the callback once. A larger step forward means cycles
+        # ran without the callback, e.g. while other code had replaced it and then restored it. A step back is a reset.
+        time = float(self.env.data.time)
+        last = self._last_time
+        self._last_time = time
+        if last is not None and time > last + 1.5 * self.env.model.opt.timestep:
+            raise RecordingError(
+                f'the simulation time jumped from {last} s to {time} s between two cycles: cycles ran without the '
+                'recording, e.g. while the MuJoCo control callback (mjcb_control) was replaced'
+            )
 
     def _take_snapshot(self) -> None:
         for name, value in self._commands.items():
@@ -348,6 +373,7 @@ class Recorder:
     ###################################################
 
     def _switch_model(self) -> None:
+        self._last_time = None
         self._flush()
         self._commands = {}
         self._new_model()
