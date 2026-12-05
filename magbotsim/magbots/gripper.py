@@ -1089,7 +1089,7 @@ class GripperMagBotsAPM4330:
         :param a_d: the desired a-rotation of the gripper. Shape: (num_magbots,)
         :param b_d: the desired b-rotation of the gripper. Shape: (num_magbots,)
         :param c_d: the desired c-rotation of the gripper. Shape: (num_magbots,)
-        :param f_d: the desired distance between the fingers. Shape: (num_magbots,)
+        :param f_d: the desired finger (jaw) angle in rad, see ``finger_distance_to_angle()``. Shape: (num_magbots,)
         :return: the desired c-rotations of all three movers, i.e. three numpy array of shape (num_magbots,):
             - c_m0: c-rotations for movers attached to connection 0
             - c_m1: c-rotations for movers attached to connection 1
