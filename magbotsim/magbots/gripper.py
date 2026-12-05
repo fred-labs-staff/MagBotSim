@@ -1118,7 +1118,11 @@ class GripperMagBotsAPM4330:
             array containing an individual bool value for each MagBot (shape: (num_magbots,)) or a single bool value.
         :return: the desired mover poses. Shape: (num_samples,3,6)
             [:,0,:]: poses for the mover attached to connection 0; [:,1,:]: poses for the mover attached to connection 1;
-            [:,2,:]: poses for the mover attached to connection 2
+            [:,2,:]: poses for the mover attached to connection 2.
+            The c-rotation (last entry) of each mover is a continuous angle, not wrapped to [-pi, pi]: the movers' rotations drive
+            the gripper's a- and b-rotation and the fingers through the ratios ``s_m0``, ``s_m1`` and ``s_m2`` of
+            ``GripperMagBotsAPM4330Params``. The mover attached to connection 2 turns ``s_m2`` (about -182) rad per rad of finger
+            (jaw) angle, so an open gripper asks it for many turns, e.g. about -61 rad for a finger distance of 0.01 m.
         """
         if self._recorder is not None:
             self._recorder.command('gripper_setpose_requested', gripper_pose_d)
@@ -1127,6 +1131,8 @@ class GripperMagBotsAPM4330:
             z_m = np.array([z_m] * num_samples)
         if isinstance(single_track, bool):
             single_track = np.array([single_track] * num_samples)
+        if self._recorder is not None:
+            self._recorder.command('gripper_single_track', np.broadcast_to(np.asarray(single_track, dtype=np.float64), (num_samples,)))
 
         mover_pose_euler_d = np.zeros((num_samples, 3, 6))
         mover_pose_euler_d[:, 0, 2] = z_m
