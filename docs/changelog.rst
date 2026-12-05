@@ -6,8 +6,8 @@ Unreleased
 
 General
 ^^^^^^^
-1. A recording holds the gripper MagBot's single-track mode per cycle, as the command array ``gripper_single_track``, so
-   that a switch of the mode during a run can be read from the recording. See :ref:`recording`.
+1. Added the command array ``gripper_single_track`` to recordings: the gripper MagBot's single-track mode per cycle and
+   MagBot, so that a switch of the mode during a run can be read from the recording. See :ref:`recording`.
 2. Documented that the c-rotations returned by ``GripperMagBotsAPM4330.gripperSetPose2MoverSetPose()`` (and recorded as
    ``gripper_mover_setpose``) are continuous angles, not wrapped: the finger's mover turns about -182 rad per rad of finger
    angle, i.e. tens of radians for an open gripper.
