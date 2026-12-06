@@ -1132,7 +1132,9 @@ class GripperMagBotsAPM4330:
         if isinstance(single_track, bool):
             single_track = np.array([single_track] * num_samples)
         if self._recorder is not None:
-            self._recorder.command('gripper_single_track', np.broadcast_to(np.asarray(single_track, dtype=np.float64), (num_samples,)))
+            self._recorder.command(
+                'gripper_single_track', np.broadcast_to(np.asarray(single_track, dtype=bool).astype(np.float64), (num_samples,))
+            )
 
         mover_pose_euler_d = np.zeros((num_samples, 3, 6))
         mover_pose_euler_d[:, 0, 2] = z_m
