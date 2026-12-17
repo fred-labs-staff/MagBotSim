@@ -299,9 +299,15 @@ given, and is cleared at a reset and when a new model is loaded.
      - (samples, 7)
      - the gripper pose (x, y, z [m], Euler angles xyz [rad], finger distance [m]) given to the gripper MagBot's
        ``gripperSetPose2MoverSetPose()``
+   * - ``gripper_single_track``
+     - (samples,)
+     - whether the gripper MagBot's inverse kinematics computed the mover poses in single-track mode: 1 if it did, 0 if not,
+       as given to ``gripperSetPose2MoverSetPose()`` in that cycle
    * - ``gripper_mover_setpose``
      - (samples, 3, 6)
-     - the mover poses that inverse kinematics returned (Euler angles)
+     - the mover poses that inverse kinematics returned (Euler angles). Their c-rotation is the continuous angle each mover
+       is to turn to, not wrapped to [-pi, pi]: the mover attached to connection 2 drives the fingers and turns ``s_m2``
+       (about -182) rad per rad of finger angle, e.g. about -61 rad for a finger distance of 0.01 m
 
 The controllers and MagBots recorded are those held by the environment as attributes (directly or in a list).
 The mover index of a ``MoverImpedanceController`` is the index of its mover in ``mover_names``.

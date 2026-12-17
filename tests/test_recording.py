@@ -229,6 +229,60 @@ def test_gripper_magbots_record(tmp_path, no_viewer):
     env.close()
 
 
+def gripper_setposes(finger_distance: float = 0.0) -> np.ndarray:
+    from magbotsim import GripperMagBotsAPM4330Params
+
+    params = GripperMagBotsAPM4330Params()
+    z = (params.z_p_max - 0.01 - params.z_p_min) / 2 + params.z_p_min + params.n + 0.001
+    return np.array([[0.56, 0.36, z, 0, 0, 0, finger_distance], [1.52, 0.48, z, 0, 0, 0, finger_distance]])
+
+
+def test_gripper_single_track_is_recorded_per_cycle(tmp_path, no_viewer):
+    from magbotsim.envs_without_rl_api.magbots.gripper_example_env import GripperMagBotExampleEnv
+
+    env = GripperMagBotExampleEnv()
+    setposes = gripper_setposes()
+    with Recorder(env, tmp_path / 'gripper.npz') as rec:
+        env.step(gripper_setposes=setposes.copy(), single_track=np.array([False, True]), num_cycles=5)
+        env.step(gripper_setposes=setposes.copy(), single_track=True, num_cycles=5)
+        env.step(gripper_setposes=setposes.copy(), single_track=np.array([False, False]), num_cycles=5)
+    rec_file = Recording(rec.path)
+    single_track = rec_file.command('gripper_single_track')
+    assert single_track.shape == (len(rec_file), 2)
+    assert np.array_equal(single_track[:5], [[0, 1]] * 5)
+    assert np.array_equal(single_track[5:10], [[1, 1]] * 5)
+    assert np.array_equal(single_track[10:15], [[0, 0]] * 5)
+    # the mode the mover poses were computed in: in single-track mode, mover 2 stands closer to the platform's track
+    mover_setpose = rec_file.command('gripper_mover_setpose')
+    gap = np.abs(mover_setpose[:, 0, 2, 1] - (mover_setpose[:, 0, 0, 1] + mover_setpose[:, 0, 1, 1]) / 2)
+    assert np.all(gap[5:10] < gap[:5])
+    assert np.allclose(gap[10:15], gap[:5])
+    env.close()
+
+
+def test_gripper_mover_yaw_is_the_continuous_finger_drive(tmp_path, no_viewer):
+    from magbotsim.envs_without_rl_api.magbots.gripper_example_env import GripperMagBotExampleEnv
+
+    env = GripperMagBotExampleEnv()
+    gripper = env.magbots
+    setposes = gripper_setposes(finger_distance=0.01)
+    setposes[:, 5] = np.deg2rad(20.0)
+    with Recorder(env, tmp_path / 'gripper.npz') as rec:
+        env.step(gripper_setposes=setposes.copy(), single_track=False, num_cycles=400)
+    rec_file = Recording(rec.path)
+    yaw_requested = rec_file.command('gripper_mover_setpose')[0, :, 2, 5]
+    finger_angle = gripper.finger_distance_to_angle(setposes[:, 6])
+    # mover 2's c-rotation is the finger angle through the ratio s_m2, plus the gripper's a- and c-rotation, unwrapped
+    expected = gripper.magbot_params.s_m2 * finger_angle + setposes[:, 3] + setposes[:, 5]
+    assert np.allclose(yaw_requested, expected)
+    assert np.all(yaw_requested < -15 * np.pi)
+    # the mover turns towards it through many turns: its yaw, unwrapped over the snapshots, passes -2 pi
+    quat = rec_file.mover_qpos()[:, 2, 3:]
+    yaw = np.unwrap(np.arctan2(2 * (quat[:, 0] * quat[:, 3] + quat[:, 1] * quat[:, 2]), 1 - 2 * (quat[:, 2] ** 2 + quat[:, 3] ** 2)))
+    assert yaw[-1] < -2 * np.pi
+    env.close()
+
+
 def test_rate_option(tmp_path):
     env = BasicMagBotEnv(layout_tiles=np.ones((2, 2)), num_movers=1, render_mode=None)
     with Recorder(env, tmp_path / 'rate.npz', every_n_cycles=5) as rec:
